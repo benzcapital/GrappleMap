@@ -1,0 +1,102 @@
+:root {
+  --bg: #020205; --panel: #0b0c10; --line: rgba(255,255,255,.1); --line-2: rgba(255,255,255,.16);
+  --text: #f4f5f7; --soft: #8b909a; --dim: #5d626c; --cyan: #36b3f2; --logo-bg: #090a0e;
+  --sans: Inter, "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Roboto Mono", monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); overflow: hidden; overscroll-behavior: none; }
+body { -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible, .scrub:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.mono { font-family: var(--mono); letter-spacing: .12em; }
+.soft { color: var(--soft); }
+
+.app { height: 100dvh; display: flex; flex-direction: column; padding: 0 20px calc(10px + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; }
+
+/* header */
+.bar { flex: none; display: flex; align-items: center; gap: 12px; height: 48px; margin: 0 -20px; padding: 0 20px; background: var(--logo-bg); border-bottom: 1px solid var(--line); }
+.logo { height: 19px; width: auto; display: block; }
+.bar-tag { font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); padding-left: 12px; border-left: 1px solid var(--line-2); line-height: 14px; }
+.loop-len { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--cyan); }
+
+.head { flex: none; padding: 12px 0 10px; min-width: 0; }
+h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; line-height: 1.2; }
+.moves { display: flex; gap: 6px; margin: 10px -20px 0; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
+.moves::-webkit-scrollbar { display: none; }
+.moves button { flex: none; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 13px; font-weight: 500; color: var(--soft); white-space: nowrap; transition: background .15s, color .15s, border-color .15s; }
+.moves button:hover { color: var(--text); }
+.moves button.on { background: #fff; border-color: #fff; color: #05060a; font-weight: 600; }
+
+/* stage */
+.stage { position: relative; flex: 1 1 0; min-height: 200px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line-2); background: var(--bg); }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+#gl:active { cursor: grabbing; }
+.pill { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 999px; background: rgba(11,12,16,.78); backdrop-filter: blur(8px); font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; pointer-events: none; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); }
+.pill.paused i { background: var(--dim); }
+.views { position: absolute; right: 10px; top: 10px; display: flex; padding: 2px; border-radius: 999px; background: rgba(11,12,16,.78); backdrop-filter: blur(8px); }
+.views button { height: 26px; min-width: 42px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--soft); }
+.views button.on { background: rgba(255,255,255,.14); color: var(--text); }
+.legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; font-size: 11.5px; color: var(--soft); pointer-events: none; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.legend i { width: 8px; height: 8px; border-radius: 50%; }
+.legend .w { background: #e9edf2; } .legend .c { background: var(--cyan); }
+.hint { position: absolute; right: 12px; bottom: 10px; font-size: 11.5px; color: var(--dim); pointer-events: none; transition: opacity .4s; }
+.hint.gone { opacity: 0; }
+
+/* playback */
+.play { flex: none; display: flex; align-items: center; gap: 12px; height: 56px; }
+.pp { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--cyan); display: grid; place-items: center; }
+.pp svg { width: 20px; height: 20px; fill: #04121b; grid-area: 1 / 1; }
+.pp .i-play { display: none; } .pp.paused .i-play { display: block; } .pp.paused .i-pause { display: none; }
+.scrub { position: relative; flex: 1 1 auto; height: 40px; cursor: pointer; touch-action: none; outline-offset: -4px; border-radius: 8px; }
+.track { position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: rgba(255,255,255,.14); }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 2px; background: var(--cyan); }
+.marks i { position: absolute; top: -4px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: rgba(255,255,255,.42); }
+.marks i.kf { top: 0; height: 4px; width: 1px; margin-left: -.5px; background: rgba(255,255,255,.2); border-radius: 0; }
+.marks i.passed { background: #fff; }
+.knob { position: absolute; top: 50%; left: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(54,179,242,.22); }
+.time { flex: none; width: 34px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.speed { flex: none; display: flex; padding: 2px; border-radius: 999px; border: 1px solid var(--line-2); }
+.speed button { height: 28px; padding: 0 9px; border-radius: 999px; font-family: var(--mono); font-size: 12px; color: var(--soft); }
+.speed button.on { background: rgba(255,255,255,.14); color: var(--text); }
+
+/* cues */
+.cues { flex: none; }
+.cues-head { display: flex; justify-content: space-between; align-items: baseline; padding: 2px 0 9px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.role { display: flex; align-items: center; gap: 7px; color: var(--soft); }
+.role i { width: 8px; height: 8px; border-radius: 50%; } .role .w { background: #e9edf2; } .role .c { background: var(--cyan); }
+.cues-head .mono { font-size: 11.5px; color: var(--soft); }
+#cueList { list-style: none; }
+#cueList li { position: relative; border-bottom: 1px solid var(--line); }
+#cueList button { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 46px; padding: 8px 0; text-align: left; font-size: 16px; line-height: 1.25; font-weight: 500; color: var(--soft); transition: color .12s; }
+#cueList .n { flex: none; width: 14px; font-family: var(--mono); font-size: 14px; color: var(--dim); transition: color .12s; }
+#cueList li.done .n { color: var(--cyan); }
+#cueList li.on button { color: var(--text); }
+#cueList li.on .n { color: var(--cyan); }
+#cueList .bar2 { position: absolute; left: 0; bottom: -1px; height: 2px; width: 100%; background: var(--cyan); transform-origin: 0 50%; transform: scaleX(0); opacity: 0; }
+#cueList li.on .bar2 { opacity: 1; }
+
+@media (max-height: 700px) and (max-width: 899px) { #cueList button { min-height: 40px; font-size: 15px; } .head { padding: 8px 0; } }
+
+/* desktop */
+@media (min-width: 900px) {
+  .app { max-width: none; padding: 0 28px 24px; display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: 56px auto minmax(0, 1fr) 64px; column-gap: 36px;
+    grid-template-areas: "bar bar" "stage head" "stage cues" "play cues"; }
+  .bar { grid-area: bar; height: 56px; margin: 0 -28px 24px; padding: 0 28px; }
+  .logo { height: 22px; }
+  .head { grid-area: head; padding: 24px 0 22px; }
+  h1 { font-size: 28px; }
+  .moves { flex-wrap: wrap; margin: 16px 0 0; padding: 0; gap: 8px; }
+  .moves button { height: 34px; padding: 0 14px; }
+  .stage { grid-area: stage; margin-top: 24px; border-radius: 20px; }
+  .play { grid-area: play; height: 64px; align-self: end; gap: 16px; }
+  .pp { width: 44px; height: 44px; }
+  .cues { grid-area: cues; align-self: start; }
+  #cueList button { min-height: 60px; font-size: 18px; }
+  .pill, .views { left: 14px; top: 14px; } .views { left: auto; right: 14px; }
+  .views button { height: 30px; min-width: 52px; font-size: 13px; }
+  .legend { left: 16px; bottom: 14px; font-size: 12.5px; } .hint { right: 16px; bottom: 14px; font-size: 12.5px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

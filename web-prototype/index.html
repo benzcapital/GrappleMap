@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#020205">
+<title>Jarvitsu · Move Study 3D</title>
+<link rel="icon" type="image/png" href="assets/favicon-32.png">
+<link rel="stylesheet" href="styles.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.min.js" } }
+</script>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="bar">
+    <img class="logo" src="assets/jarvitsu-wordmark-on-dark.svg" alt="Jarvitsu" width="474" height="68">
+    <span class="bar-tag">Move study</span>
+    <span class="loop-len" id="loopLen" aria-live="off">8s loop</span>
+  </header>
+
+  <section class="head">
+    <h1 id="moveTitle">Kimura · Half guard</h1>
+    <div class="moves" id="moves" role="tablist" aria-label="Moves"></div>
+  </section>
+
+  <section class="stage" id="stage">
+    <canvas id="gl" aria-label="3D animation of the move. Drag to rotate, scroll or pinch to zoom."></canvas>
+    <div class="pill" id="statePill"><i></i><span id="stateText">Looping</span></div>
+    <div class="views" role="group" aria-label="Camera angle">
+      <button data-view="iso" class="on">Iso</button><button data-view="side">Side</button><button data-view="top">Top</button>
+    </div>
+    <div class="legend"><span><i class="w"></i>Top</span><span><i class="c"></i>Bottom</span></div>
+    <div class="hint" id="hint">Drag to rotate · pinch to zoom</div>
+  </section>
+
+  <section class="play" aria-label="Playback">
+    <button class="pp" id="pp" aria-label="Pause">
+      <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>
+      <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2z"/></svg>
+    </button>
+    <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="Timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="track"><div class="fill" id="fill"></div><div class="marks" id="marks"></div></div>
+      <div class="knob" id="knob"></div>
+    </div>
+    <span class="time" id="time">0:00</span>
+    <div class="speed" role="group" aria-label="Speed">
+      <button data-speed="0.5">0.5x</button><button data-speed="1" class="on">1x</button>
+    </div>
+  </section>
+
+  <section class="cues">
+    <div class="cues-head"><span class="mono" id="cueCount">3 CUES</span><span class="role" id="role"></span></div>
+    <ol id="cueList"></ol>
+  </section>
+</div>
+<noscript>This prototype needs JavaScript and WebGL.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
