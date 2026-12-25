@@ -19,8 +19,8 @@ at runtime; `tools/` is offline tooling.
 | `data/moves.js` | Generated keyframes + cues (do not edit; regenerate) |
 | `tools/gm-decode.mjs` | JS port of the GrappleMap.txt parser (`src/persistence.cpp`, `src/positions.cpp`) |
 | `tools/moves.config.mjs` | Which transitions make up each move, and the cue text / keyframe ranges |
-| `tools/build-data.mjs` | Chains transitions and writes `data/moves.js` |
-| `tools/verify.mjs` | Decoder sanity checks (round trip, limb lengths, mat contact) |
+| `tools/build-data.mjs` | Chains transitions and writes `data/moves.js`; with `--app <igm-combined>` also the Jarvitsu app's per-move JSON (`public/gm3d/<id>.json`) and its index (`web/gm3d/index.ts`, `skeleton.js`) |
+| `tools/verify.mjs` | Decoder sanity checks (round trip, limb lengths, mat contact) and the per-move gate: finite coords, seam < 10 mm, limb deviation < 6 cm, white starts on top, cues inside the clip; `--app <dir>` also checks the exported files are current |
 | `tools/explore.mjs`, `near.mjs`, `analyze.mjs` | Search the graph / inspect contacts per keyframe |
 | `tools/shots.mjs`, `sheet.py` | Headless-Chromium screenshots and contact sheets |
 | `tools/test-ui.mjs` | In-browser checks: cue / marker / scrubber lockstep, cue tap, scrub, views, zoom, no external requests |
@@ -28,6 +28,8 @@ at runtime; `tools/` is offline tooling.
     node tools/verify.mjs          # decoder checks
     node tools/explore.mjs kimura  # find positions / transitions by regex
     node tools/build-data.mjs      # regenerate data/moves.js
+    # whole Jarvitsu catalog, one command (build + export + verify):
+    node tools/build-data.mjs --app /workspace/igm-combined && node tools/verify.mjs --app /workspace/igm-combined
     # browser tools need playwright-core installed somewhere outside the repo and a server on :8377
     NODE_PATH=/path/to/node_modules node tools/test-ui.mjs
 

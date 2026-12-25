@@ -1,8 +1,8 @@
-// Sanity checks for the decoder. Run: node tools/verify.mjs
+// Sanity checks for the decoder and the whole move catalog. Run: node tools/verify.mjs [--app /path/to/igm-combined]
 import fs from 'node:fs';
 import { loadGraph, readSeqs, LIMBS, JOINTS, J } from './gm-decode.mjs';
 import { MOVES } from './moves.config.mjs';
-import { buildMove } from './build-data.mjs';
+import { buildMove, moveFile, moveMeta } from './build-data.mjs';
 const file = new URL('../../GrappleMap.txt', import.meta.url).pathname;
 const text = fs.readFileSync(file, 'latin1');
 const g = loadGraph(file);
@@ -42,11 +42,73 @@ console.log(`\nmean decoded limb length over all ${all.length} positions (table 
 for (const [k, [sum, n, len]] of errs) console.log(`  ${k.padEnd(18)} ${(sum / n).toFixed(3)}  (${len})`);
 check([...errs.values()].every(([s, n, len]) => Math.abs(s / n - len) < 0.03), 'every limb type averages within 3 cm of the table');
 
-// 4. Chained moves: seams, limb lengths in every keyframe, floor contact.
+// 4. Chained moves (the whole catalog in moves.config.mjs). Every move must pass every check:
+//    finite coords, seams < 10 mm, limb lengths within 6 cm of the segment table in every keyframe, nothing through
+//    the mat, nothing exploded (pair stays on the mat, no joint teleports), white starts on top, 3-4 cues on
+//    strictly increasing keyframes inside the clip, and clean ids / titles / cue text.
 console.log('\nchained moves:');
+const SEAM_MAX = 0.010, LIMB_MAX = 0.06, STEP_MAX = 1.8, REACH_MAX = 2.5;
+const height = pl => (pl[J.Core][1] + pl[J.Head][1] + pl[J.LeftHip][1] + pl[J.RightHip][1]) / 4;
+// Raw GrappleMap vocabulary / reference markers that must never reach a title or a cue.
+const RAW = /\b(t-rex|homie|homer|judo side|pimp|new jersey|new york|gangsta|stoner|w\/|ref:|http|youtu)\b/i;
+const ids = new Set(); const stats = { moves: 0, frames: 0, seam: 0, limb: 0 };
 for (const m of MOVES) {
-  const { frames, maxSeam } = buildMove(m); let worst = 0, minY = 9;
-  for (const f of frames) for (const pl of f) { for (const l of LIMBS) worst = Math.max(worst, Math.abs(dist(pl[l.a], pl[l.b]) - l.len)); for (const v of pl) minY = Math.min(minY, v[1]); }
-  check(maxSeam < 0.04 && worst < 0.12 && minY > -0.03, `${m.id}: ${frames.length} keyframes, seam ${(maxSeam * 1000).toFixed(1)} mm, worst limb deviation ${(worst * 100).toFixed(1)} cm, min y ${minY.toFixed(3)} m`);
+  const { frames, maxSeam, yaw } = buildMove(m); const n = frames.length; const errs = [];
+  let worst = 0, minY = 9, maxY = 0, reach = 0, step = 0, finite = true;
+  for (const f of frames) for (const pl of f) {
+    for (const l of LIMBS) worst = Math.max(worst, Math.abs(dist(pl[l.a], pl[l.b]) - l.len));
+    for (const v of pl) { if (!v.every(Number.isFinite)) finite = false; minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]); reach = Math.max(reach, Math.hypot(v[0], v[2])); }
+  }
+  for (let i = 1; i < n; i++) for (const pl of [0, 1]) for (let j = 0; j < 23; j++) step = Math.max(step, dist(frames[i][pl][j], frames[i - 1][pl][j]));
+  if (!finite) errs.push('non-finite coordinate');
+  if (frames.some(f => f.length !== 2 || f.some(pl => pl.length !== 23))) errs.push('bad pose shape');
+  if (!(maxSeam < SEAM_MAX)) errs.push(`seam ${(maxSeam * 1000).toFixed(1)} mm`);
+  if (!(worst < LIMB_MAX)) errs.push(`limb deviation ${(worst * 100).toFixed(1)} cm`);
+  if (!(minY > -0.03)) errs.push(`joint below the mat (${minY.toFixed(3)} m)`);
+  if (!(maxY < 2.2 && reach < REACH_MAX)) errs.push(`exploded pose (max y ${maxY.toFixed(2)} m, reach ${reach.toFixed(2)} m)`);
+  if (!(step < STEP_MAX)) errs.push(`joint jumps ${(step * 100).toFixed(0)} cm between keyframes`);
+  if (n < 5) errs.push(`only ${n} keyframes`);
+  // White (player 0 after swapColors) starts on top. Level starts (standing, or both flat on a side) are exempt from
+  // the height test; standing starts must then end with white on top or level.
+  const d0 = height(frames[0][0]) - height(frames[0][1]), d1 = height(frames[n - 1][0]) - height(frames[n - 1][1]);
+  const standing = Math.min(height(frames[0][0]), height(frames[0][1])) > 0.7;
+  if (!standing && d0 < -0.08) errs.push(`white starts underneath (${d0.toFixed(2)} m): flip swapColors`);
+  if (standing && d1 < -0.08) errs.push(`standing start but white ends underneath (${d1.toFixed(2)} m): flip swapColors`);
+  if (standing && !m.players) errs.push('standing start needs players: [white, cyan] legend labels');
+  // Cues.
+  if (m.cues.length < 3 || m.cues.length > 4) errs.push(`${m.cues.length} cues (need 3-4)`);
+  if (m.cues[0]?.at !== 0) errs.push('first cue must start at keyframe 0');
+  m.cues.forEach((c, i) => {
+    if (!Number.isInteger(c.at) || c.at < 0 || c.at > n - 2) errs.push(`cue ${i + 1} at ${c.at} outside 0..${n - 2}`);
+    if (i && c.at <= m.cues[i - 1].at) errs.push(`cue ${i + 1} does not start after cue ${i}`);
+    if (!c.text || c.text.length < 8 || c.text.length > 60) errs.push(`cue ${i + 1} text length ${c.text?.length}`);
+    if (RAW.test(c.text)) errs.push(`cue ${i + 1} uses raw GrappleMap wording`);
+  });
+  if (!/^[a-z0-9-]+$/.test(m.id) || ids.has(m.id)) errs.push('bad or duplicate id'); ids.add(m.id);
+  if (!m.title || RAW.test(m.title) || RAW.test(m.chip || '')) errs.push('bad title / chip');
+  if (m.role !== 'top' && m.role !== 'bottom') errs.push('bad role');
+  if (!Number.isFinite(yaw)) errs.push('bad yaw');
+  // The exported file carries geometry only.
+  const file = JSON.parse(moveFile(m, { frames })), meta = moveMeta(m, { frames, yaw });
+  if (Object.keys(file).join() !== 'id,unit,frames' || file.frames.length !== n || file.frames.some(f => f.length !== 138 || !f.every(Number.isInteger))) errs.push('bad export file');
+  if (Object.keys(meta).some(k => !['id', 'title', 'role', 'yaw', 'players', 'frameCount', 'cues'].includes(k))) errs.push('unexpected index field');
+  stats.moves++; stats.frames += n; stats.seam = Math.max(stats.seam, maxSeam); stats.limb = Math.max(stats.limb, worst);
+  check(!errs.length, `${m.id}: ${n} keyframes, seam ${(maxSeam * 1000).toFixed(1)} mm, limb ${(worst * 100).toFixed(1)} cm, min y ${minY.toFixed(3)} m, max step ${(step * 100).toFixed(0)} cm, start ${d0 >= 0 ? '+' : ''}${d0.toFixed(2)} m${errs.length ? ' :: ' + errs.join('; ') : ''}`);
+}
+console.log(`  ${stats.moves} moves, ${stats.frames} keyframes; worst seam ${(stats.seam * 1000).toFixed(1)} mm, worst limb deviation ${(stats.limb * 100).toFixed(1)} cm`);
+
+// 5. If the app export exists (node tools/build-data.mjs --app <dir>), it must be exactly this catalog.
+const appDir = (() => { const i = process.argv.indexOf('--app'); return i > 0 ? process.argv[i + 1].replace(/\/$/, '') : null; })();
+if (appDir) {
+  console.log(`\napp export (${appDir}):`);
+  const dir = appDir + '/public/gm3d/'; const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort() : [];
+  check(files.join() === MOVES.map(m => m.id + '.json').sort().join(), `public/gm3d holds exactly the ${MOVES.length} catalog moves (found ${files.length})`);
+  let stale = 0, bytes = 0, big = 0;
+  for (const m of MOVES) { const f = dir + m.id + '.json'; if (!fs.existsSync(f)) { stale++; continue; } const t = fs.readFileSync(f, 'utf8'); bytes += t.length; big = Math.max(big, t.length); if (t !== moveFile(m, buildMove(m))) stale++; }
+  check(stale === 0, `every per-move file matches a fresh build (${stale} stale), ${(bytes / 1024).toFixed(0)} KB total, largest ${(big / 1024).toFixed(1)} KB`);
+  const idx = fs.existsSync(appDir + '/web/gm3d/index.ts') ? fs.readFileSync(appDir + '/web/gm3d/index.ts', 'utf8') : '';
+  check(MOVES.every(m => idx.includes(JSON.stringify(moveMeta(m, buildMove(m))))), 'web/gm3d/index.ts lists every move with the current cues / frame counts');
+  const all = files.map(f => fs.readFileSync(dir + f, 'utf8')).join('\n') + idx;
+  check(!/ref:|https?:|youtu|properties:|tags:/i.test(all), 'no GrappleMap reference lines, links or tags in the export');
 }
 console.log(fail ? `\n${fail} check(s) FAILED` : '\nall checks passed'); process.exit(fail ? 1 : 0);
