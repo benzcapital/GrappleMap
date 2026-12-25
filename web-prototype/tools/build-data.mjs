@@ -2,7 +2,8 @@
 //   node tools/build-data.mjs                      -> ../data/moves.js (this prototype)
 //   node tools/build-data.mjs --app <igm-combined> -> also the Jarvitsu app's lazy per-move files:
 //        <app>/public/gm3d/<id>.json   quantized keyframes, fetched on demand (one file per move)
-//        <app>/web/gm3d/index.ts       tiny synchronous index: id, title, role, yaw, players, cues, frameCount
+//        <app>/web/gm3d/index.ts       tiny synchronous index: id, title, system, role, yaw, players, cues, frameCount
+//        <app>/public/gm3d/combos.json  combo / counter / hidden-bridge links (tools/build-combos.mjs, run automatically)
 //        <app>/web/gm3d/skeleton.js    joint radii + limb table for the stage
 //   (--out-dir <dir> writes only the per-move JSON files to <dir>.)
 // Only geometry and our own cue text are exported: GrappleMap's transition labels, descriptions and reference
@@ -12,7 +13,7 @@
 // frame of the previous one. Rigid transforms only — joint geometry is never scaled or distorted.
 import fs from 'node:fs';
 import { loadGraph, isReoriented, applyReo, basicallySame, LIMBS, JOINT_RADII, JOINTS } from './gm-decode.mjs';
-import { MOVES } from './moves.config.mjs';
+import { MOVES, SYSTEMS } from './moves.config.mjs';
 
 const root = new URL('../../', import.meta.url).pathname;
 const g = loadGraph(root + 'GrappleMap.txt');
@@ -38,7 +39,7 @@ export const cueRanges = (m, frameCount) => m.cues.map((c, i, arr) => ({ text: c
 export const quantize = frames => frames.map(f => f.flat(2).map(v => Math.round(v * 1000)));
 export const SKELETON = { joints: JOINTS, jointRadii: JOINT_RADII, limbs: LIMBS.map(l => [l.a, l.b, l.len, l.mid, l.vis]) };
 /** What the app's index knows synchronously about a move (no keyframes). */
-export const moveMeta = (m, built) => ({ id: m.id, title: m.title, role: m.role, yaw: built.yaw, ...(m.players ? { players: m.players } : {}), frameCount: built.frames.length, cues: cueRanges(m, built.frames.length) });
+export const moveMeta = (m, built) => ({ id: m.id, title: m.title, system: m.system, role: m.role, yaw: built.yaw, ...(m.players ? { players: m.players } : {}), frameCount: built.frames.length, cues: cueRanges(m, built.frames.length) });
 /** The lazily fetched per-move file. */
 export const moveFile = (m, built) => JSON.stringify({ id: m.id, unit: 'mm', frames: quantize(built.frames) });
 
@@ -91,7 +92,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // 2. The app's lazy per-move files.
   if (outDir) {
     fs.mkdirSync(outDir, { recursive: true });
-    const keep = new Set(MOVES.map(m => m.id + '.json'));
+    const keep = new Set([...MOVES.map(m => m.id + '.json'), 'combos.json']);
     for (const f of fs.readdirSync(outDir)) if (f.endsWith('.json') && !keep.has(f)) fs.rmSync(outDir + '/' + f); // moves removed from the config
     let total = 0, max = 0;
     MOVES.forEach((m, i) => { const s = moveFile(m, built[i]); fs.writeFileSync(`${outDir}/${m.id}.json`, s); total += s.length; max = Math.max(max, s.length); });
@@ -105,16 +106,25 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       '// The 3D move index: everything the UI needs synchronously (3D badges, cues, loop length). The keyframes themselves\n' +
       '// are one small JSON file per move (public/gm3d/<id>.json), fetched by web/move3d.ts when a 3D Move Study opens.\n' +
       'export interface GmCue { text: string; /** First keyframe of the cue. */ start: number; /** Keyframe the cue ends on. */ end: number }\n' +
-      'export interface GmMoveMeta {\n  id: string; title: string;\n' +
+      'export type GmSystem = ' + SYSTEMS.map(x => JSON.stringify(x)).join(' | ') + ';\n' +
+      'export const GM3D_SYSTEMS: GmSystem[] = ' + JSON.stringify(SYSTEMS) + ';\n' +
+      'export interface GmMoveMeta {\n  id: string;\n  /** Always "Technique · Position". */\n  title: string;\n  /** The group the move is listed under. */\n  system: GmSystem;\n' +
       '  /** The player the cues are written for: "top" is player 0 (white), "bottom" is player 1 (cyan). White always starts on top. */\n  role: "top" | "bottom";\n' +
       '  /** Camera yaw in degrees for the default view. */\n  yaw: number;\n' +
       '  /** Legend labels [white, cyan] when Top / Bottom does not fit (standing starts). */\n  players?: [string, string];\n' +
       '  /** Number of keyframes in /gm3d/<id>.json. */\n  frameCount: number; cues: GmCue[];\n}\n' +
       '/** /gm3d/<id>.json: per keyframe 2 players x 23 joints x [x, y, z] in integer millimetres (138 numbers), y up, mat at y = 0. */\n' +
       'export interface GmMoveFile { id: string; unit: "mm"; frames: number[][] }\n' +
-      'export const GM3D_MOVES: GmMoveMeta[] = [\n' + metas.map(x => '  ' + JSON.stringify(x) + ',').join('\n') + '\n];\n');
+'/** /gm3d/combos.json: what chains from / answers each move. Lists are omitted when empty. */\n' +
+      'export interface GmLink { id: string; title: string; /** Transitions between the two moves (0 = same position). */ hops: 0 | 1 | 2; /** Position where the follow-up starts. */ via: string }\n' +
+      'export interface GmBridge { id: string; title: string; /** Mean joint shift between the two poses, cm. */ shiftCm: number; /** 50-99. */ matchPct: number; fromPhase: "start" | "end" }\n' +
+      'export interface GmCombos { version: 1; stats: Record<string, number>; moves: Record<string, { combos?: GmLink[]; counters?: GmLink[]; bridges?: GmBridge[] }> }\n' +
+            'export const GM3D_MOVES: GmMoveMeta[] = [\n' + metas.map(x => '  ' + JSON.stringify(x) + ',').join('\n') + '\n];\n');
     fs.writeFileSync(dir + 'skeleton.js', GEN + 'export const SKELETON = ' + JSON.stringify(SKELETON) + ';\n');
     fs.writeFileSync(dir + 'skeleton.d.ts', '// Types for skeleton.js (generated joint radii + limb table).\nexport const SKELETON: { joints: string[]; jointRadii: number[]; limbs: [number, number, number, number | null, boolean][] };\n');
     console.log(`wrote ${dir}index.ts, skeleton.js, skeleton.d.ts`);
+    // 4. Combo / counter / hidden-bridge links for the same catalog.
+    const { writeCombos } = await import('./build-combos.mjs');
+    writeCombos(app);
   }
 }

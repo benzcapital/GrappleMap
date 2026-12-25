@@ -21,6 +21,7 @@ at runtime; `tools/` is offline tooling.
 | `tools/moves.config.mjs` | Which transitions make up each move, and the cue text / keyframe ranges |
 | `tools/build-data.mjs` | Chains transitions and writes `data/moves.js`; with `--app <igm-combined>` also the Jarvitsu app's per-move JSON (`public/gm3d/<id>.json`) and its index (`web/gm3d/index.ts`, `skeleton.js`) |
 | `tools/verify.mjs` | Decoder sanity checks (round trip, limb lengths, mat contact) and the per-move gate: finite coords, seam < 10 mm, limb deviation < 6 cm, white starts on top, cues inside the clip; `--app <dir>` also checks the exported files are current |
+| `tools/build-combos.mjs` | Combo / counter / hidden-bridge links for the catalog: graph search (0-2 transitions, attacker tracked) plus pose similarity over all 601 positions (yaw + mat translation + mirror / player swap alignment). Writes `<app>/public/gm3d/combos.json`; run automatically by `build-data.mjs --app` |
 | `tools/explore.mjs`, `near.mjs`, `analyze.mjs` | Search the graph / inspect contacts per keyframe |
 | `tools/shots.mjs`, `sheet.py` | Headless-Chromium screenshots and contact sheets |
 | `tools/test-ui.mjs` | In-browser checks: cue / marker / scrubber lockstep, cue tap, scrub, views, zoom, no external requests |

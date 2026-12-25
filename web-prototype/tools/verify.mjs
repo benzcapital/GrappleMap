@@ -1,8 +1,9 @@
-// Sanity checks for the decoder and the whole move catalog. Run: node tools/verify.mjs [--app /path/to/igm-combined]
+// Sanity checks for the decoder, the whole move catalog and its combo links. Run: node tools/verify.mjs [--app /path/to/igm-combined]
 import fs from 'node:fs';
 import { loadGraph, readSeqs, LIMBS, JOINTS, J } from './gm-decode.mjs';
-import { MOVES } from './moves.config.mjs';
+import { MOVES, SYSTEMS } from './moves.config.mjs';
 import { buildMove, moveFile, moveMeta } from './build-data.mjs';
+import { buildCombos, matchPct, BRIDGE_MAX_CM } from './build-combos.mjs';
 const file = new URL('../../GrappleMap.txt', import.meta.url).pathname;
 const text = fs.readFileSync(file, 'latin1');
 const g = loadGraph(file);
@@ -51,6 +52,11 @@ const SEAM_MAX = 0.010, LIMB_MAX = 0.06, STEP_MAX = 1.8, REACH_MAX = 2.5;
 const height = pl => (pl[J.Core][1] + pl[J.Head][1] + pl[J.LeftHip][1] + pl[J.RightHip][1]) / 4;
 // Raw GrappleMap vocabulary / reference markers that must never reach a title or a cue.
 const RAW = /\b(t-rex|homie|homer|judo side|pimp|new jersey|new york|gangsta|stoner|w\/|ref:|http|youtu)\b/i;
+// Strings that must never reach the export: marketing claims, schedule words, source / people references.
+const FORBIDDEN = /backed by|322\+|\b(today|tonight|before class|after class|next class)\b|ref:|https?:|youtu|properties:|tags:|\b(eddie|bravo|marcelo|garcia|danaher|gordon ryan|ryan hall|rener|gracie|galvao|lachlan|giles|craig jones|lister|josh|jean jacques)\b/i;
+const TITLE = /^[A-Z][A-Za-z'’/-]*(?: (?:[A-Z][A-Za-z'’/-]*|to|and|on|of|the|vs|in|La))* · [A-Z][A-Za-z'’/-]*(?: (?:[A-Z][A-Za-z'’/-]*|to|and|on|of|the|vs|in|La))*$/;
+const GI = /\b(gi|lapel|sleeve|collar choke|cross collar|belt|spider guard|lasso|worm)\b/i;
+const titles = new Set();
 const ids = new Set(); const stats = { moves: 0, frames: 0, seam: 0, limb: 0 };
 for (const m of MOVES) {
   const { frames, maxSeam, yaw } = buildMove(m); const n = frames.length; const errs = [];
@@ -87,28 +93,74 @@ for (const m of MOVES) {
   if (!/^[a-z0-9-]+$/.test(m.id) || ids.has(m.id)) errs.push('bad or duplicate id'); ids.add(m.id);
   if (!m.title || RAW.test(m.title) || RAW.test(m.chip || '')) errs.push('bad title / chip');
   if (m.role !== 'top' && m.role !== 'bottom') errs.push('bad role');
+  if (!TITLE.test(m.title)) errs.push('title is not "Technique · Position" in Title Case');
+  if (titles.has(m.title)) errs.push('duplicate title'); titles.add(m.title);
+  if (!SYSTEMS.includes(m.system)) errs.push(`unknown system "${m.system}"`);
+  const words = [m.title, m.chip || '', ...(m.players || []), ...m.cues.map(c => c.text)].join(' | ');
+  if (FORBIDDEN.test(words)) errs.push('forbidden string in title / cues');
+  if (GI.test(words)) errs.push('gi wording in a No-Gi catalog');
   if (!Number.isFinite(yaw)) errs.push('bad yaw');
   // The exported file carries geometry only.
   const file = JSON.parse(moveFile(m, { frames })), meta = moveMeta(m, { frames, yaw });
   if (Object.keys(file).join() !== 'id,unit,frames' || file.frames.length !== n || file.frames.some(f => f.length !== 138 || !f.every(Number.isInteger))) errs.push('bad export file');
-  if (Object.keys(meta).some(k => !['id', 'title', 'role', 'yaw', 'players', 'frameCount', 'cues'].includes(k))) errs.push('unexpected index field');
+  if (Object.keys(meta).some(k => !['id', 'title', 'system', 'role', 'yaw', 'players', 'frameCount', 'cues'].includes(k))) errs.push('unexpected index field');
   stats.moves++; stats.frames += n; stats.seam = Math.max(stats.seam, maxSeam); stats.limb = Math.max(stats.limb, worst);
   check(!errs.length, `${m.id}: ${n} keyframes, seam ${(maxSeam * 1000).toFixed(1)} mm, limb ${(worst * 100).toFixed(1)} cm, min y ${minY.toFixed(3)} m, max step ${(step * 100).toFixed(0)} cm, start ${d0 >= 0 ? '+' : ''}${d0.toFixed(2)} m${errs.length ? ' :: ' + errs.join('; ') : ''}`);
 }
 console.log(`  ${stats.moves} moves, ${stats.frames} keyframes; worst seam ${(stats.seam * 1000).toFixed(1)} mm, worst limb deviation ${(stats.limb * 100).toFixed(1)} cm`);
 
-// 5. If the app export exists (node tools/build-data.mjs --app <dir>), it must be exactly this catalog.
+// 5. Combo / counter / hidden-bridge links (tools/build-combos.mjs), checked on a fresh in-memory build.
+console.log('\ncombos:');
+const combos = buildCombos(file), cj = JSON.parse(combos.json);
+{
+  const byId = new Map(MOVES.map(m => [m.id, m])); const bad = []; let nb = 0, nc = 0, nk = 0;
+  const VIA = /^[A-Z0-9][A-Za-z0-9/-]*( (on|[A-Z0-9][A-Za-z0-9/-]*))*$/;
+  for (const [id, e] of Object.entries(cj.moves)) {
+    if (!byId.has(id)) bad.push(`${id}: not a catalog move`);
+    if (Object.keys(e).some(k => !['combos', 'counters', 'bridges'].includes(k))) bad.push(`${id}: unexpected key`);
+    const seen = new Set([id]);
+    for (const k of ['combos', 'counters']) {
+      const list = e[k] || []; if (k === 'combos') nc += list.length; else nk += list.length;
+      if (list.length > 3) bad.push(`${id}: ${list.length} ${k}`);
+      for (const x of list) {
+        if (Object.keys(x).join() !== 'id,title,hops,via') bad.push(`${id}: ${k} entry shape`);
+        if (byId.get(x.id)?.title !== x.title) bad.push(`${id}: ${k} -> ${x.id} unknown move or stale title`);
+        if (seen.has(x.id)) bad.push(`${id}: ${x.id} listed twice`); seen.add(x.id);
+        if (![0, 1, 2].includes(x.hops)) bad.push(`${id}: hops ${x.hops}`);
+        if (!VIA.test(x.via) || RAW.test(x.via) || x.via.length > 24) bad.push(`${id}: via "${x.via}" is not a clean position label`);
+      }
+    }
+    const br = e.bridges || []; nb += br.length; if (br.length > 2) bad.push(`${id}: ${br.length} bridges`);
+    for (const x of br) {
+      if (Object.keys(x).join() !== 'id,title,shiftCm,matchPct,fromPhase') bad.push(`${id}: bridge entry shape`);
+      if (byId.get(x.id)?.title !== x.title) bad.push(`${id}: bridge -> ${x.id} unknown move or stale title`);
+      if (seen.has(x.id)) bad.push(`${id}: bridge ${x.id} is already a combo / counter`); seen.add(x.id);
+      if (!(x.shiftCm > 0 && x.shiftCm < 35 && x.shiftCm <= BRIDGE_MAX_CM)) bad.push(`${id}: bridge shift ${x.shiftCm} cm`);
+      if (x.matchPct !== matchPct(x.shiftCm) || x.matchPct < 50 || x.matchPct > 99) bad.push(`${id}: matchPct ${x.matchPct}`);
+      if (x.fromPhase !== 'start' && x.fromPhase !== 'end') bad.push(`${id}: fromPhase ${x.fromPhase}`);
+    }
+  }
+  check(!bad.length, `every link names a catalog move with its current title, clean position labels, sane numbers${bad.length ? ' :: ' + bad.slice(0, 8).join('; ') : ''}`);
+  check(combos.json.length < 60 * 1024, `combos.json is ${(combos.json.length / 1024).toFixed(1)} KB (< 60 KB)`);
+  check(nb >= 15, `${nb} hidden bridges (need 15+), ${nc} combo links, ${nk} counter links, ${Object.keys(cj.moves).length}/${MOVES.length} moves linked`);
+  check(!FORBIDDEN.test(combos.json) && !RAW.test(combos.json), 'no forbidden strings or raw source wording in combos.json');
+}
+
+// 6. If the app export exists (node tools/build-data.mjs --app <dir>), it must be exactly this catalog.
 const appDir = (() => { const i = process.argv.indexOf('--app'); return i > 0 ? process.argv[i + 1].replace(/\/$/, '') : null; })();
 if (appDir) {
   console.log(`\napp export (${appDir}):`);
-  const dir = appDir + '/public/gm3d/'; const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort() : [];
+  const dir = appDir + '/public/gm3d/'; const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json') && f !== 'combos.json').sort() : [];
   check(files.join() === MOVES.map(m => m.id + '.json').sort().join(), `public/gm3d holds exactly the ${MOVES.length} catalog moves (found ${files.length})`);
   let stale = 0, bytes = 0, big = 0;
   for (const m of MOVES) { const f = dir + m.id + '.json'; if (!fs.existsSync(f)) { stale++; continue; } const t = fs.readFileSync(f, 'utf8'); bytes += t.length; big = Math.max(big, t.length); if (t !== moveFile(m, buildMove(m))) stale++; }
   check(stale === 0, `every per-move file matches a fresh build (${stale} stale), ${(bytes / 1024).toFixed(0)} KB total, largest ${(big / 1024).toFixed(1)} KB`);
   const idx = fs.existsSync(appDir + '/web/gm3d/index.ts') ? fs.readFileSync(appDir + '/web/gm3d/index.ts', 'utf8') : '';
   check(MOVES.every(m => idx.includes(JSON.stringify(moveMeta(m, buildMove(m))))), 'web/gm3d/index.ts lists every move with the current cues / frame counts');
-  const all = files.map(f => fs.readFileSync(dir + f, 'utf8')).join('\n') + idx;
+  const cfile = dir + 'combos.json', ctext = fs.existsSync(cfile) ? fs.readFileSync(cfile, 'utf8') : '';
+  check(ctext === combos.json, `public/gm3d/combos.json matches a fresh build (${(ctext.length / 1024).toFixed(1)} KB)`);
+  const all = files.map(f => fs.readFileSync(dir + f, 'utf8')).join('\n') + idx + ctext;
   check(!/ref:|https?:|youtu|properties:|tags:/i.test(all), 'no GrappleMap reference lines, links or tags in the export');
+  check(!FORBIDDEN.test(all), 'no forbidden strings (claims, schedule words, people / source references) anywhere in the export');
 }
 console.log(fail ? `\n${fail} check(s) FAILED` : '\nall checks passed'); process.exit(fail ? 1 : 0);
